@@ -2,6 +2,14 @@ name: D5 - Invalid Login UI Test
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/d5-invalid-login.yml'
+      - '.github/tests/D5InvalidLoginUiTest.java'
+      - 'student_reg/src/**'
+
+permissions:
+  contents: read
 
 jobs:
   invalid-login-ui:
@@ -20,7 +28,7 @@ jobs:
           --health-retries=15
 
     steps:
-      - name: Check out the repository
+      - name: Check out repository
         uses: actions/checkout@v4
 
       - name: Set up Java 17
@@ -57,7 +65,7 @@ jobs:
             access_type = VALUES(access_type);
           SQL
 
-      - name: Compile the original application and UI test driver
+      - name: Compile original application and UI test driver
         run: |
           find student_reg/src -name '*.java' -print > target/sources.txt
           javac --release 17 -encoding UTF-8 \
@@ -67,17 +75,18 @@ jobs:
             -cp "out:lib/mysql-connector-j-8.4.0.jar" \
             -d out .github/tests/D5InvalidLoginUiTest.java
 
-      - name: Run the real Swing invalid-login test and capture screenshot
+      - name: Run real Swing invalid-login test and capture screenshot
         run: |
           xvfb-run -a -s "-screen 0 1280x800x24" \
             java -cp "out:lib/mysql-connector-j-8.4.0.jar" \
             D5InvalidLoginUiTest
 
-      - name: Upload execution screenshot
+      - name: Upload execution screenshot and diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: d5-invalid-login-evidence
-          path: target/d5-invalid-login.png
+          path: |
+            target/d5-invalid-login.png
+            target/d5-invalid-login-result.txt
           if-no-files-found: warn
-
