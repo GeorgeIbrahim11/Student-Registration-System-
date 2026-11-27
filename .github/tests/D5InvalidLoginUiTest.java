@@ -6,74 +6,91 @@ import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.image.BufferedImage;
 import java.io.File;
+import java.lang.reflect.Field;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.imageio.ImageIO;
 
 /**
- * UI smoke test for the repository's actual Swing login form.
- * It enters a known user ID with an incorrect password, clicks Enter,
- * verifies the application's rejection dialog, and captures the screen.
+ * UI smoke test against the repository's real Swing login form.
+ * Uses reflection only to access the original form's private username field.
  */
 public class D5InvalidLoginUiTest {
     private static final String EXPECTED_MESSAGE =
             "Unsuccessful login. Please recheck input.";
 
     public static void main(String[] args) throws Exception {
+        Files.createDirectories(Path.of("target"));
         AtomicReference<logIn_frame> frameRef = new AtomicReference<>();
+        AtomicReference<JTextField> usernameRef = new AtomicReference<>();
         AtomicReference<JPasswordField> passwordRef = new AtomicReference<>();
         AtomicReference<JButton> enterRef = new AtomicReference<>();
 
         SwingUtilities.invokeAndWait(() -> {
-            logIn_frame frame = new logIn_frame();
-            frame.setLocation(100, 100);
-            frame.setVisible(true);
-            frameRef.set(frame);
-            passwordRef.set(findPasswordField(frame));
-            enterRef.set(findButton(frame, "Enter"));
+            try {
+                logIn_frame frame = new logIn_frame();
+                frame.setLocation(100, 100);
+                frame.setVisible(true);
+
+                // The repository declares these generated Swing fields private.
+                Field usernameField = logIn_frame.class.getDeclaredField("user");
+                usernameField.setAccessible(true);
+                usernameRef.set((JTextField) usernameField.get(frame));
+
+                passwordRef.set(findPasswordField(frame));
+                enterRef.set(findButton(frame, "Enter"));
+                frameRef.set(frame);
+            } catch (Exception ex) {
+                throw new RuntimeException(ex);
+            }
         });
 
         logIn_frame frame = frameRef.get();
+        JTextField usernameField = usernameRef.get();
         JPasswordField passwordField = passwordRef.get();
         JButton enterButton = enterRef.get();
-        if (passwordField == null || enterButton == null) {
-            throw new AssertionError("Could not locate password field or Enter button in login UI.");
+        if (frame == null || usernameField == null || passwordField == null || enterButton == null) {
+            throw new AssertionError("Could not locate required controls in the real login form.");
         }
 
-        // Set test data in the real application controls.
         SwingUtilities.invokeAndWait(() -> {
-            logIn_frame.user.setText("D5TEST001");
+            usernameField.setText("D5TEST001");
             passwordField.setText("WrongPass123!");
         });
 
         Robot robot = new Robot();
         robot.setAutoDelay(120);
+        robot.waitForIdle();
         Point p = enterButton.getLocationOnScreen();
         robot.mouseMove(p.x + enterButton.getWidth() / 2,
                         p.y + enterButton.getHeight() / 2);
         robot.mousePress(InputEvent.BUTTON1_DOWN_MASK);
         robot.mouseRelease(InputEvent.BUTTON1_DOWN_MASK);
 
-        if (!waitForExpectedDialog(10000)) {
-            throw new AssertionError(
-                    "Expected rejection dialog was not displayed. Check database/service connection.");
-        }
+        boolean expectedDialog = waitForExpectedDialog(12000);
+        Thread.sleep(500);
 
-        // Capture the actual app window and its rejection dialog from the virtual desktop.
-        Thread.sleep(400);
+        // Capture the actual virtual desktop even if the assertion fails.
         Rectangle screen = new Rectangle(Toolkit.getDefaultToolkit().getScreenSize());
         BufferedImage capture = robot.createScreenCapture(screen);
-        File output = new File("target/d5-invalid-login.png");
-        output.getParentFile().mkdirs();
-        ImageIO.write(capture, "png", output);
+        ImageIO.write(capture, "png", new File("target/d5-invalid-login.png"));
 
-        System.out.println("PASS: invalid password was rejected by the real Swing login screen.");
-        System.out.println("Evidence screenshot: " + output.getAbsolutePath());
+        String result = expectedDialog
+                ? "PASS: application displayed the expected invalid-login rejection dialog."
+                : "FAIL: expected rejection dialog was not detected. Inspect screenshot and logs.";
+        Files.writeString(Path.of("target/d5-invalid-login-result.txt"), result + System.lineSeparator());
+        System.out.println(result);
 
-        // Dismiss the modal message and close the app so the CI job exits cleanly.
+        // Dismiss the modal dialog, then close the real application window.
         robot.keyPress(KeyEvent.VK_ENTER);
         robot.keyRelease(KeyEvent.VK_ENTER);
         Thread.sleep(250);
         SwingUtilities.invokeAndWait(frame::dispose);
+
+        if (!expectedDialog) {
+            throw new AssertionError("Expected rejection dialog was not displayed.");
+        }
     }
 
     private static boolean waitForExpectedDialog(long timeoutMs) throws Exception {
@@ -95,8 +112,7 @@ public class D5InvalidLoginUiTest {
     }
 
     private static boolean containsExpectedMessage(Component component) {
-        if (component instanceof JLabel label
-                && EXPECTED_MESSAGE.equals(label.getText())) {
+        if (component instanceof JLabel label && EXPECTED_MESSAGE.equals(label.getText())) {
             return true;
         }
         if (component instanceof Container container) {
@@ -120,9 +136,7 @@ public class D5InvalidLoginUiTest {
 
     private static JButton findButton(Container parent, String text) {
         for (Component component : parent.getComponents()) {
-            if (component instanceof JButton button && text.equals(button.getText())) {
-                return button;
-            }
+            if (component instanceof JButton button && text.equals(button.getText())) return button;
             if (component instanceof Container child) {
                 JButton found = findButton(child, text);
                 if (found != null) return found;
@@ -131,4 +145,3 @@ public class D5InvalidLoginUiTest {
         return null;
     }
 }
-
